@@ -80,3 +80,42 @@ python3 nng/tests/tls_chain_regression.py /tmp/nanomq-tls-chain-build/nng/libnng
 `nanomq/bridge.c` 引用了 `conf_bridge_node.connected`，当前子模块未定义该字段。
 没有为解决证书问题改动这部分业务代码。未来构建并部署源码补丁前，需要先处理
 该版本匹配问题；线上配置修复已独立完成并验收。
+
+## 2026-11-10 测试环境修复
+
+测试端口 `crib-admin-test.bosch-smartlife.com:2883` 存在相同缺链问题。
+后端先发现 215 的 IoT Hub 状态为 Disconnected，随后 MQTT 兜底连接报
+`x509: certificate signed by unknown authority`；约 13 秒返回失败，Android
+约 10 秒先发生读取超时，风扇入口因此隐藏。
+
+在 `rblc@163.228.157.109` 保留镜像
+`crib-nanomq-test:0.24.13-tlsmap-20260529`，仅在宿主配置
+`/home/rblc/app/crib-server/nanomq-beta.conf` 的 `listeners.ssl` 中加入：
+
+```hocon
+cacertfile = "/etc/certs/fullchain.pem"
+```
+
+先启动仅监听 `127.0.0.1:28883` 的隔离容器验证，再原位更新配置并重启
+`crib-nanomq-test`。北京时间 21:56 完成；备份为
+`/home/rblc/app/crib-server/nanomq-beta.conf.bak-tls-chain-20261110_135642`。
+回滚时将备份内容原位写回原配置，再重启同一容器。
+
+验证结果：
+
+- 隔离端口及公开 2883 端口均发送三张证书，系统信任及域名校验通过。
+- 后端普通 MQTT 和 MQTT5 DirectMethod 自动重连成功，无需重启后端。
+- 使用真机现有会话查询 `A01001JOY00000215`：风扇约 0.38 秒返回
+  `legacyFanSupported=true`、`fanPercent=100`、`fanFault=false`、
+  `thermalOverride=false`。
+- 蓝牙音箱查询约 0.20 秒、指示灯亮度查询约 0.32 秒，均返回业务成功。
+- 仅执行读取查询，未调整设备设置；隔离容器及候选配置已清理。
+- 未修改生产环境、证书校验开关、证书或镜像，未部署本地 NNG 源码补丁。
+
+## 源码提交与子模块来源
+
+完整证书链补丁及回归脚本已提交到维护中的 NanoNNG fork：
+`https://github.com/aohanhongzhi/NanoNNG`，分支
+`fix/tls-full-certificate-chain-20261110`。主仓库同步更新 NNG 子模块引用和
+`.gitmodules` 地址，确保新检出能够拉取补丁提交。此前文档提及的完整 Broker
+接口不匹配仍未修改；该源码补丁未部署到服务器镜像。
